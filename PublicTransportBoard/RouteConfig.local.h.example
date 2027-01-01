@@ -1,0 +1,9 @@
+#pragma once
+// Optional. Lines are normally added on the phone setup page; copy this to
+// RouteConfig.local.h (gitignored) to build some in as defaults instead.
+// Fields: route_id, stop_id, number shown, kind, 0xRRGGBB colour, destination.
+
+static const RouteDef kDefaultRoutes[] = {
+    {"ROUTE_1", "STOP_1", "1", VEHICLE_BUS, 0xBE1E2D, "City centre"},
+    {"ROUTE_2", "STOP_2", "2", VEHICLE_TRAM, 0xF7941D, "Central station"},
+};

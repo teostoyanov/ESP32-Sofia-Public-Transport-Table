@@ -1,6 +1,6 @@
 #include "GtfsClient.h"
 #include "AppState.h"
-#include "RouteConfig.h"
+#include "Config.h"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -16,7 +16,6 @@
 static const char *kHost = "gtfs.sofiatraffic.bg";
 static const uint16_t kPort = 443;
 static const char *kPath = "/api/v1/trip-updates";
-static const uint32_t kPollIntervalMs = 15000;
 static const uint32_t kSocketTimeoutMs = 20000;
 
 // --- HTTP body fetch: pulls the whole response off the TLS socket into a
@@ -209,11 +208,20 @@ struct StuEntry {
   int64_t departureTime;
 };
 
+// Only stops listed in g_routes are kept, so this bounds how many *tracked*
+// stops one trip may serve, not its length (Sofia trips run to 60+ stops).
 #define MAX_STU_PER_TRIP 16
 struct StuCollector {
   StuEntry entries[MAX_STU_PER_TRIP];
   int count;
 };
+
+static bool isTrackedStop(const char *stopId) {
+  for (int i = 0; i < g_routeCount; i++) {
+    if (strcmp(stopId, g_routes[i].stopId) == 0) return true;
+  }
+  return false;
+}
 
 static bool collectStuCb(pb_istream_t *stream, const pb_field_t *field, void **arg) {
   (void)field;
@@ -226,7 +234,7 @@ static bool collectStuCb(pb_istream_t *stream, const pb_field_t *field, void **a
 
   if (!pb_decode(stream, transit_realtime_TripUpdate_StopTimeUpdate_fields, &stu)) return false;
 
-  if (coll->count < MAX_STU_PER_TRIP) {
+  if (coll->count < MAX_STU_PER_TRIP && isTrackedStop(stopSd.buf)) {
     StuEntry *e = &coll->entries[coll->count++];
     strncpy(e->stopId, stopSd.buf, sizeof(e->stopId) - 1);
     e->stopId[sizeof(e->stopId) - 1] = '\0';
@@ -239,20 +247,9 @@ static bool collectStuCb(pb_istream_t *stream, const pb_field_t *field, void **a
 }
 
 struct ResultCollector {
-  int64_t etas[NUM_ROUTES][MAX_ETAS_PER_ROUTE];
-  int etaCount[NUM_ROUTES];
+  int64_t etas[MAX_ROUTES][MAX_ETAS_PER_ROUTE];
+  int etaCount[MAX_ROUTES];
 };
-
-static int findRouteIndex(const char *routeId) {
-  for (size_t i = 0; i < NUM_ROUTES; i++) {
-    if (strcmp(routeId, kRoutes[i].gtfsRouteId) == 0) return (int)i;
-  }
-  return -1;
-}
-
-static bool stopMatchesRoute(int routeIdx, const char *stopId) {
-  return strcmp(stopId, kRoutes[routeIdx].gtfsStopId) == 0;
-}
 
 static void resultsAdd(ResultCollector *r, int routeIdx, int64_t t) {
   int64_t *arr = r->etas[routeIdx];
@@ -288,17 +285,15 @@ static bool decodeEntityCb(pb_istream_t *stream, const pb_field_t *field, void *
   if (!entity.has_trip_update) return true;
   if (routeSd.buf[0] == '\0') return true;
 
-  int routeIdx = findRouteIndex(routeSd.buf);
-  if (routeIdx < 0) return true;
-
-  for (int i = 0; i < stuCollector.count; i++) {
-    StuEntry *e = &stuCollector.entries[i];
-    if (!stopMatchesRoute(routeIdx, e->stopId)) continue;
-    int64_t t = -1;
-    if (e->hasArrival) t = e->arrivalTime;
-    else if (e->hasDeparture) t = e->departureTime;
-    if (t < 0) continue;
-    resultsAdd(results, routeIdx, t);
+  // A line may be tracked at several stops, so check every configured pair.
+  for (int r = 0; r < g_routeCount; r++) {
+    if (strcmp(routeSd.buf, g_routes[r].routeId) != 0) continue;
+    for (int i = 0; i < stuCollector.count; i++) {
+      const StuEntry &e = stuCollector.entries[i];
+      if (strcmp(e.stopId, g_routes[r].stopId) != 0) continue;
+      if (e.hasArrival) resultsAdd(results, r, e.arrivalTime);
+      else if (e.hasDeparture) resultsAdd(results, r, e.departureTime);
+    }
   }
   return true;
 }
@@ -383,44 +378,30 @@ static bool pollOnce() {
   }
 
   AppState_Lock();
-  for (size_t i = 0; i < NUM_ROUTES; i++) {
+  for (int i = 0; i < g_routeCount; i++) {
     g_appState.routes[i].count = (uint8_t)results.etaCount[i];
     for (int j = 0; j < results.etaCount[i]; j++) {
       g_appState.routes[i].etaEpoch[j] = results.etas[i][j];
     }
+    Serial.printf("[GTFS] line %s: %d upcoming, first at %lld\n", g_routes[i].number,
+                  results.etaCount[i], results.etaCount[i] ? (long long)results.etas[i][0] : 0LL);
   }
   g_appState.consecutiveFailures = 0;
-  g_appState.lastSuccessMillis = millis();
   g_appState.everSucceeded = true;
   AppState_Unlock();
   return true;
 }
 
-static void gtfsTask(void *param) {
-  (void)param;
-  for (;;) {
-    bool ok = false;
-    if (WiFi.status() == WL_CONNECTED) {
-      ok = pollOnce();
-    } else {
-      Serial.println("[GTFS] WiFi not connected, skipping poll");
-    }
+void Gtfs_Poll() {
+  if (g_routeCount == 0) return; // nothing to look for yet
+  if (WiFi.status() == WL_CONNECTED && pollOnce()) return;
 
-    if (!ok) {
-      AppState_Lock();
-      g_appState.consecutiveFailures++;
-      if (AppState_IsDataStale(g_appState)) {
-        // 3rd consecutive failure: the last known arrival times can no longer
-        // be trusted (the vehicle may have already come and gone) - clear them.
-        for (size_t i = 0; i < NUM_ROUTES; i++) g_appState.routes[i].count = 0;
-      }
-      AppState_Unlock();
-    }
-
-    vTaskDelay(pdMS_TO_TICKS(kPollIntervalMs));
+  AppState_Lock();
+  g_appState.consecutiveFailures++;
+  if (AppState_IsDataStale(g_appState)) {
+    // The last known arrival times can no longer be trusted (the vehicle may
+    // have already come and gone) - clear them.
+    for (int i = 0; i < g_routeCount; i++) g_appState.routes[i].count = 0;
   }
-}
-
-void Gtfs_StartPollingTask() {
-  xTaskCreatePinnedToCore(gtfsTask, "gtfs_poll", 12288, nullptr, 1, nullptr, 0);
+  AppState_Unlock();
 }

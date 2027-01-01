@@ -1,23 +1,31 @@
 # Public Transport Board
 
-A small ESP32-S3 desk display showing live bus/tram arrival times, fetched
-directly from a city's GTFS-realtime feed and decoded on-device — no phone
-app, no server/proxy in between.
+A small ESP32-S3 desk display showing the weather in Sofia and live bus/tram
+arrival times. Arrivals are fetched directly from a city's GTFS-realtime feed
+and decoded on-device — no phone app, no server/proxy in between.
 
 Built and tested against Sofia, Bulgaria's public GTFS-realtime feed, but the
-route/stop configuration is generic — point it at any GTFS-realtime Trip
-Updates feed and fill in your own stop IDs.
+code is not tied to it: see "Other cities" below.
 
 ## Features
 
 - Fetches a GTFS-realtime feed over HTTPS every 15s and decodes the protobuf
   on-device (nanopb) — no cloud service or middleman server required.
-- Full-screen carousel: one route at a time, cycling automatically every 10s
-  (or immediately on tap), showing the soonest arrival large and the next two
-  upcoming arrivals smaller underneath.
-- Local clock (NTP-synced at boot, timezone-aware) and a "NO CONNECTION"
-  indicator with a stale-data grace window if the feed becomes unreachable.
-- Vehicle sprites (bus/tram) with idle-bob and slide-off animations.
+- Home screen with the clock and two live tiles, leading to Weather and
+  Transport.
+- Weather: now, the next six hours and the next five days, from
+  [Open-Meteo](https://open-meteo.com/) (free, no API key), every 10 minutes.
+- Transport: every line at a glance with its next three departures; tap one
+  for a close-up with its vehicle, tap again for the next line.
+- A one-line heads-up on the home screen when it matters: rain, snow, storms,
+  frost, strong wind, heat, or a big change tomorrow.
+- Setup from your phone: WiFi and lines, with a searchable list of every stop in
+  Sofia. No reflashing.
+- Warm light theme by day and a dark one with a dimmer backlight after sunset.
+- Pixel-art Sofia throughout: Vitosha, Alexander Nevsky Cathedral and the Largo,
+  with stars and lit windows at night (drawn by `tools/assets/skyline.py`).
+- NTP-synced clock, an offline indicator, and a stale-data grace window if the
+  transit feed becomes unreachable.
 
 ## Hardware
 
@@ -29,7 +37,7 @@ Updates feed and fill in your own stop IDs.
   driver code here (`Display_ST7789.*`, `Touch_CST328.*`, `Touch_CST3530.*`,
   `I2C_Driver.*`, `LVGL_Driver.*`) is wired for the -V2 board specifically. If
   you're on different hardware, these are the files you'll need to adapt or
-  replace; everything else (`GtfsClient`, `RouteConfig`, `UiScreens`,
+  replace; everything else (`GtfsClient`, `Config`, `UiScreens`,
   `AppState`, `TimeManager`) is display-driver-agnostic.
 
 ## Setup
@@ -38,13 +46,8 @@ Updates feed and fill in your own stop IDs.
 
 - Install the [`arduino-esp32`](https://github.com/espressif/arduino-esp32)
   board package for ESP32-S3.
-- This project uses [LVGL](https://lvgl.io/) v8.3.x. Install it into your
-  Arduino `libraries/` folder and make sure `lv_conf.h` (inside
-  `lvgl/src/`) has these enabled (both off by default in stock `lv_conf.h`):
-  ```c
-  #define LV_FONT_MONTSERRAT_24  1
-  #define LV_FONT_UNSCII_16      1
-  ```
+- Install [LVGL](https://lvgl.io/) v8.3.x and ArduinoJson v7 from the Library
+  Manager. No `lv_conf.h` is needed: `build_opt.h` sets the LVGL options.
 - In the Arduino IDE **Tools** menu, set:
   - **USB CDC On Boot** → Enabled
   - **PSRAM** → OPI PSRAM
@@ -59,44 +62,49 @@ Updates feed and fill in your own stop IDs.
     -u -p /dev/ttyACM0 PublicTransportBoard
   ```
 
-### 2. WiFi credentials
-
-```bash
-cp PublicTransportBoard/secrets.h.example PublicTransportBoard/secrets.h
-```
-Edit `secrets.h` with your WiFi SSID/password. This file is gitignored —
-never commit it. **Note:** ESP32/ESP32-S3 only has a 2.4GHz radio; it cannot
-join a 5GHz-only network.
-
-### 3. Route/stop configuration
-
-Edit `PublicTransportBoard/RouteConfig.h` — the shipped values are
-placeholders. See the comment block at the top of that file for how to find
-your own `stop_id`/`route_id`/`route_color` from your city's static GTFS
-feed (`stops.txt`/`routes.txt`).
-
-If your city's GTFS-realtime endpoint differs from Sofia's, update `kHost`
-(and the request path) in `GtfsClient.cpp`. If you're not in the
-Europe/Sofia timezone, update the POSIX TZ string in `TimeManager.cpp`.
-
-### 4. Build and flash
+### 2. Build and flash
 
 See the `arduino-cli` command above, or open `PublicTransportBoard.ino` in
 the Arduino IDE with the Tools settings from step 1 and hit Upload.
 
+### 3. WiFi and lines
+
+Tap the gear on the home screen and scan the QR code with your phone. With no
+WiFi yet, the code first joins the board's own hotspot. Pick your network (2.4GHz
+only), search for your stops, add lines, and save.
+
+The page is only reachable while the Setup screen is open on the board, and it
+never reveals the saved WiFi password. Like any page served on a home network it
+uses plain HTTP, and the settings are stored unencrypted in the board's flash.
+
+To build in defaults instead, see `secrets.h.example` and
+`RouteConfig.local.h.example`. Both real files are gitignored.
+
+### Other cities
+
+Change the coordinates in `WeatherClient.cpp`, the "Sofia" title in
+`UiWeather.cpp`, the feed address in `GtfsClient.cpp` and the timezone in
+`TimeManager.cpp`, then rebuild the stop list from your city's static GTFS zip
+with `tools/assets/build_web.py`.
+
 ## Architecture
 
-- `PublicTransportBoard.ino` — `setup()`/`loop()`, WiFi connect + a
-  background reconnect watchdog task.
-- `GtfsClient.h/.cpp` — HTTPS fetch (de-chunks the response into a PSRAM
-  buffer) + nanopb decode, as its own FreeRTOS task polling every 15s.
-- `AppState.h/.cpp` — shared state between the polling task and the UI task,
-  mutex-guarded.
-- `TimeManager.h/.cpp` — NTP sync, timezone, HH:MM formatting.
-- `UiScreens.h/.cpp` — the LVGL carousel UI.
-- `Sprites.h/.cpp`, `VehicleImages.h/.cpp` — vehicle artwork and animation.
-- `RouteConfig.h` — your route/stop mapping, display order, and colors
-  (single source of truth).
+- `PublicTransportBoard.ino` — `setup()`/`loop()`, a WiFi task, and a network
+  task that runs all HTTPS requests one at a time.
+- `GtfsClient.*` — HTTPS fetch (de-chunks the response into a PSRAM buffer) +
+  nanopb decode. `WeatherClient.*` — Open-Meteo fetch + JSON decode.
+- `AppState.*` — mutex-guarded state shared by the network and UI tasks.
+- `TimeManager.*` — NTP sync and timezone.
+- `UiScreens.*` — navigation, refresh and the day/night switch.
+  `UiHome`/`UiWeather`/`UiTransport.cpp` — the screens. `UiTheme.cpp` — all
+  colours. `UiWidgets.cpp` — shared widgets and formatting.
+- `UiAssets.*` — fonts, icons and sprites, generated by
+  `tools/assets/build_assets.py`.
+- `tools/preview` — renders every screen to PNG on a PC, without the board.
+- `Config.*` — WiFi and lines, saved in flash. `SetupServer.*` — the phone setup
+  page and hotspot. `UiNudge.cpp` — the rules for the home screen heads-up.
+- `WebAssets.*` — the setup page and stop list, generated by
+  `tools/assets/build_web.py`. Re-run it when lines or stops change in the city.
 - `pb.h`, `pb_common.*`, `pb_decode.*`, `gtfs-realtime.pb.*` — nanopb runtime
   + generated code for a **trimmed** copy of the GTFS-realtime spec
   (`gtfs-realtime.proto` in this folder), keeping only the
@@ -113,14 +121,16 @@ the Arduino IDE with the Tools settings from step 1 and hit Upload.
   these either, don't expect a delay/vehicle/cancellation indicator to show
   real data — this build only relies on `route_id`, `stop_id`, and
   arrival/departure `time`, which were reliably present.
-- WiFi credentials and route/stop IDs are hardcoded at compile time (no
-  runtime config UI) — this is a single-purpose device for one home network.
+- The metro is not included: Sofia's live feed does not cover it.
 
 ## Credits / third-party code
 
 - [nanopb](https://github.com/nanopb/nanopb) (zlib license) — the protobuf
   runtime (`pb.h`, `pb_common.*`, `pb_decode.*`) and code generator used to
   produce `gtfs-realtime.pb.*` from the trimmed `.proto`.
+- [Nunito](https://github.com/googlefonts/nunito) font (SIL Open Font License,
+  see `tools/assets/OFL.txt`).
+- Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 - Field definitions in `gtfs-realtime.proto` are trimmed from the
   [GTFS-realtime specification](https://gtfs.org/documentation/realtime/reference/)
   (Apache-2.0, Google/MobilityData).
