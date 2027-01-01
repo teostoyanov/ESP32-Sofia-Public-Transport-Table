@@ -95,40 +95,56 @@ static UiHeader s_lineHeader;
 static lv_obj_t *s_sprite, *s_lineBadge, *s_lineDest, *s_lineEta, *s_lineUnit, *s_lineThen, *s_dots;
 static int s_shownLine = -1;
 
+static lv_obj_t *s_city, *s_wire;
+static bool s_driving, s_leaving, s_doorsOpen;
+
 #define ROAD_Y 138
-#define SPRITE_CX 84
+#define REST_X 14
+#define CITY_X -16 // the silhouette is 32 px wider than its frame, so it can slide by 16 either way
 
-static int spriteRestX() { return SPRITE_CX - lv_obj_get_width(s_sprite) / 2; }
+enum { FRAME_REST, FRAME_ROLLING, FRAME_SWAY, FRAME_DOORS }; // FRAME_DOORS + 1 is the swayed one
 
-static void setX(void *obj, int32_t x) { lv_obj_set_x((lv_obj_t *)obj, (lv_coord_t)x); }
-static void setTranslateY(void *obj, int32_t y) { lv_obj_set_style_translate_y((lv_obj_t *)obj, (lv_coord_t)y, 0); }
+static void setFrame(int frame) {
+  Ui_SetImage(s_sprite, &ui_vehicles[g_routes[s_line].kind][UiTheme_IsNight()][frame]);
+}
 
-static void drive(int from, int to, uint32_t ms, lv_anim_path_cb_t path, lv_anim_ready_cb_t done) {
+// Moves the vehicle, turning its wheels with the distance covered (so they slow
+// down with it) while the city slides the other way.
+static void setX(void *, int32_t x) {
+  x &= ~1; // stay on the art's 2 px grid
+  lv_obj_set_x(s_sprite, x);
+  lv_obj_set_x(s_city, LV_CLAMP(CITY_X - 16, CITY_X - (x - REST_X) / 18, CITY_X + 16));
+  setFrame((x - REST_X) / 8 % 2 ? FRAME_ROLLING : FRAME_REST);
+}
+
+static void drive(int from, int to, uint32_t ms, uint32_t delay, lv_anim_path_cb_t path, lv_anim_ready_cb_t done) {
+  s_driving = true;
   lv_anim_t a;
   lv_anim_init(&a);
   lv_anim_set_var(&a, s_sprite);
   lv_anim_set_exec_cb(&a, setX);
   lv_anim_set_values(&a, from, to);
   lv_anim_set_time(&a, ms);
+  lv_anim_set_delay(&a, delay);
   lv_anim_set_path_cb(&a, path);
-  if (done) lv_anim_set_ready_cb(&a, done);
+  lv_anim_set_ready_cb(&a, done);
   lv_anim_start(&a);
 }
 
+static void onArrived(lv_anim_t *) { s_driving = false; }
+
 static void showLine() {
   s_shownLine = s_line;
+  s_leaving = s_doorsOpen = false;
   const RouteDef &r = g_routes[s_line];
-  const lv_img_dsc_t *src = r.kind == VEHICLE_TRAM ? &ui_sprite_tram : &ui_sprite_bus;
-  lv_img_set_src(s_sprite, src);
-  lv_obj_set_y(s_sprite, ROAD_Y - src->header.h);
-  lv_obj_update_layout(s_sprite);
+  Ui_SetHidden(s_wire, r.kind == VEHICLE_BUS);
   Ui_SetRouteBadge(s_lineBadge, r);
   Ui_SetText(s_lineDest, "%s", r.destination);
   Ui_SetText(s_lineHeader.title, "%s %s", Ui_KindName(r.kind), r.number);
   for (int i = 0; i < g_routeCount; i++) {
     lv_obj_set_style_bg_opa(lv_obj_get_child(s_dots, i), i == s_line ? LV_OPA_COVER : LV_OPA_30, 0);
   }
-  drive(-src->header.w, spriteRestX(), 600, lv_anim_path_ease_out, nullptr);
+  drive(-ui_vehicles[0][0][0].header.w, REST_X, 1300, 0, lv_anim_path_ease_out, onArrived);
 }
 
 static void nextLineReady(lv_anim_t *) {
@@ -138,8 +154,10 @@ static void nextLineReady(lv_anim_t *) {
 }
 
 static void onNext(lv_event_t *) {
-  if (s_shownLine != s_line) return;
-  drive(lv_obj_get_x(s_sprite), UI_W, 300, lv_anim_path_ease_in, nextLineReady);
+  if (s_shownLine != s_line || s_leaving) return;
+  s_leaving = true;
+  // Close the doors first, then pull away.
+  drive(lv_obj_get_x(s_sprite), UI_W, 650, s_doorsOpen ? 250 : 0, lv_anim_path_ease_in, nextLineReady);
 }
 
 static void goList(lv_event_t *) {
@@ -157,20 +175,14 @@ lv_obj_t *UiLine_Build() {
   lv_obj_add_event_cb(card, onNext, LV_EVENT_CLICKED, nullptr);
 
   lv_obj_t *city = Ui_Box(card, 16, ROAD_Y - 68, 272, 68);
-  lv_obj_set_x(Ui_Icon(city, &ui_city_shadow, &st_shadow), -16);
+  s_city = Ui_Icon(city, &ui_city_shadow, &st_shadow);
+  lv_obj_set_x(s_city, CITY_X);
   lv_obj_t *road = Ui_Box(card, 16, ROAD_Y, 272, 4);
   lv_obj_add_style(road, &st_track, 0);
-  s_sprite = Ui_Icon(card, &ui_sprite_bus);
-  lv_anim_t a; // gentle idle bob, for as long as the screen exists
-  lv_anim_init(&a);
-  lv_anim_set_var(&a, s_sprite);
-  lv_anim_set_exec_cb(&a, setTranslateY);
-  lv_anim_set_values(&a, 0, -3);
-  lv_anim_set_time(&a, 900);
-  lv_anim_set_playback_time(&a, 900);
-  lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
-  lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-  lv_anim_start(&a);
+  s_wire = Ui_Box(card, 16, ROAD_Y - 60, 272, 2);
+  lv_obj_add_style(s_wire, &st_track, 0);
+  s_sprite = Ui_Icon(card, &ui_vehicles[0][0][0]);
+  lv_obj_set_y(s_sprite, ROAD_Y - ui_vehicles[0][0][0].header.h);
 
   s_lineEta = Ui_Label(card, &ui_font_54);
   s_lineUnit = Ui_Label(card, &ui_font_16, &st_muted);
@@ -198,12 +210,18 @@ void UiLine_Update(const AppState &s, int64_t now) {
   char later[32];
   formatLater(later, sizeof(later), mins, n);
   bool now0 = n > 0 && mins[0] == 0;
+  if (!s_driving) { // standing at the stop: a slow sway, and open doors when it is here
+    static uint32_t ticks;
+    int sway = ++ticks / 2 % 2;
+    s_doorsOpen = now0;
+    setFrame(now0 ? FRAME_DOORS + sway : sway ? FRAME_SWAY : FRAME_REST);
+  }
   lv_obj_set_style_text_font(s_lineEta, now0 ? &ui_font_30 : &ui_font_54, 0);
   if (n == 0) Ui_SetText(s_lineEta, "–");
   else if (now0) Ui_SetText(s_lineEta, "Now");
   else Ui_SetText(s_lineEta, "%d", mins[0]);
   Ui_SetText(s_lineUnit, "%s", n == 0 ? "" : now0 ? "arriving" : mins[0] == 1 ? "minute" : "minutes");
-  lv_obj_align(s_lineEta, LV_ALIGN_TOP_MID, 78, now0 ? 38 : 20);
-  lv_obj_align(s_lineUnit, LV_ALIGN_TOP_MID, 78, 88);
+  lv_obj_align(s_lineEta, LV_ALIGN_TOP_MID, 78, now0 ? 36 : 14);
+  lv_obj_align(s_lineUnit, LV_ALIGN_TOP_MID, 78, 86);
   Ui_SetText(s_lineThen, "%s", n == 0 ? (AppState_IsDataStale(s) ? "Live data unavailable" : s.everSucceeded ? "No departures soon" : "Loading…") : later);
 }

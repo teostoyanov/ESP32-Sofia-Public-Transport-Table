@@ -100,6 +100,11 @@ static void tour(const std::string &p) {
   tap(30, 20); tap(240, 170); shot((p + "4-transport").c_str());
   tap(150, 110, 2500);      shot((p + "5-line").c_str());
   tap(150, 150, 2500);      shot((p + "6-next-line").c_str());
+  tap(150, 150, 450);       shot((p + "6b-leaving").c_str());
+  run(700);                 shot((p + "6c-arriving").c_str());
+  run(2500);
+  tap(150, 150, 2500); // round to the bus
+  shot((p + "6d-bus").c_str());
   tap(30, 20); tap(30, 20); shot((p + "7-home-again").c_str());
 }
 

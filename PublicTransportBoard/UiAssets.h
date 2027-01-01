@@ -41,14 +41,14 @@ extern const lv_img_dsc_t ui_icon_offline;
 extern const lv_img_dsc_t ui_icon_gear;
 extern const lv_img_dsc_t ui_icon_drop;
 extern const lv_img_dsc_t ui_icon_wind;
-extern const lv_img_dsc_t ui_sprite_bus;
-extern const lv_img_dsc_t ui_sprite_tram;
 extern const lv_img_dsc_t ui_sofia_day;
 extern const lv_img_dsc_t ui_street_day;
 extern const lv_img_dsc_t ui_sofia_night;
 extern const lv_img_dsc_t ui_street_night;
 extern const lv_img_dsc_t ui_city_shadow;
 extern const lv_img_dsc_t ui_cathedral;
+// [VehicleKind][night][frame]: rest, rolling, rest swayed up, doors open, same swayed up
+extern const lv_img_dsc_t ui_vehicles[3][2][5];
 #ifdef __cplusplus
 }
 #endif
