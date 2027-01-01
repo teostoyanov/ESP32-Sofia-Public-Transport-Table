@@ -1,5 +1,7 @@
 #include "AppState.h"
 #include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 AppState g_appState;
 static SemaphoreHandle_t s_mutex = nullptr;

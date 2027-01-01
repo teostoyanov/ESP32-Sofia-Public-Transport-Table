@@ -8,9 +8,6 @@
 
 static lv_disp_draw_buf_t draw_buf;
 static lv_color_t buf1[ LVGL_BUF_LEN ];
-static lv_color_t buf2[ LVGL_BUF_LEN ];
-// static lv_color_t* buf1 = (lv_color_t*) heap_caps_malloc(LVGL_BUF_LEN, MALLOC_CAP_SPIRAM);
-// static lv_color_t* buf2 = (lv_color_t*) heap_caps_malloc(LVGL_BUF_LEN, MALLOC_CAP_SPIRAM);
     
 
 /* Serial debugging */
@@ -30,6 +27,13 @@ void Lvgl_Display_LCD( lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_
   lv_disp_flush_ready( disp_drv );
 }
 /*Read the touchpad*/
+// The controller reports more slowly than LVGL polls, so some polls find no data
+// mid-press. Only treat the finger as lifted after this long without a report;
+// otherwise one tap counts twice and swipes fall apart.
+#define TOUCH_RELEASE_MS 60
+static bool s_touching = false;
+static uint32_t s_lastTouchMs = 0;
+static lv_point_t s_lastPoint = {0, 0};
 void Lvgl_Touchpad_Read( lv_indev_drv_t * indev_drv, lv_indev_data_t * data )
 {
   uint16_t touchpad_x[5] = {0};
@@ -39,19 +43,20 @@ void Lvgl_Touchpad_Read( lv_indev_drv_t * indev_drv, lv_indev_data_t * data )
   Touch_Read_Data();
   uint8_t touchpad_pressed = Touch_Get_XY(touchpad_x, touchpad_y, strength, &touchpad_cnt, CST328_LCD_TOUCH_MAX_POINTS);
   if (touchpad_pressed && touchpad_cnt > 0) {
-    // Touch IC coordinates are fixed to the panel's native (portrait) sensor
-    // layout regardless of the LCD's MADCTL rotation, so swap axes to land
-    // in the landscape LVGL screen. This app only needs "was it tapped
-    // anywhere" (goToIndex() ignores position), so the exact swap direction
-    // doesn't need to match the display rotation precisely - it only needs
-    // to keep the whole panel within the LVGL screen bounds.
-    data->point.x = touchpad_y[0];
-    data->point.y = touchpad_x[0];
-    data->state = LV_INDEV_STATE_PR;
-    // printf("LVGL  : X=%u Y=%u num=%d\r\n", touchpad_x[0], touchpad_y[0],touchpad_cnt);
-  } else {
-    data->state = LV_INDEV_STATE_REL;
+    // Touch IC coordinates are fixed to the panel's native (portrait) layout:
+    // x 0..239, y 0..319. Rotate them to match MADCTL 0x60 (landscape).
+    uint16_t tx = touchpad_x[0] < LCD_HEIGHT ? touchpad_x[0] : LCD_HEIGHT - 1;
+    uint16_t ty = touchpad_y[0] < LCD_WIDTH ? touchpad_y[0] : LCD_WIDTH - 1;
+    s_lastPoint.x = ty;
+    s_lastPoint.y = LCD_HEIGHT - 1 - tx;
+    s_lastTouchMs = millis();
+    if (!s_touching) Serial.printf("[Touch] %d,%d\n", s_lastPoint.x, s_lastPoint.y);
+    s_touching = true;
+  } else if (millis() - s_lastTouchMs > TOUCH_RELEASE_MS) {
+    s_touching = false;
   }
+  data->point = s_lastPoint;
+  data->state = s_touching ? LV_INDEV_STATE_PR : LV_INDEV_STATE_REL;
 }
 void example_increase_lvgl_tick(void *arg)
 {
@@ -61,7 +66,7 @@ void example_increase_lvgl_tick(void *arg)
 void Lvgl_Init(void)
 {
   lv_init();
-  lv_disp_draw_buf_init( &draw_buf, buf1, buf2, LVGL_BUF_LEN);
+  lv_disp_draw_buf_init( &draw_buf, buf1, NULL, LVGL_BUF_LEN);
 
   /*Initialize the display*/
   static lv_disp_drv_t disp_drv;
@@ -70,7 +75,6 @@ void Lvgl_Init(void)
   disp_drv.hor_res = LVGL_WIDTH;
   disp_drv.ver_res = LVGL_HEIGHT;
   disp_drv.flush_cb = Lvgl_Display_LCD;
-  disp_drv.full_refresh = 1;                    /**< 1: Always make the whole screen redrawn*/
   disp_drv.draw_buf = &draw_buf;
   lv_disp_drv_register( &disp_drv );
 

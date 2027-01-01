@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sofia Board setup</title>
+<style>
+:root{--bg:#f8ecdc;--card:#fffaf2;--text:#43302a;--muted:#806a5b;--accent:#b84f2d;--line:#e6d4bd;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1722;--card:#2d2535;--text:#f7ebdc;--muted:#b9a8b4;--accent:#f3a65e;--line:#4a3d55;--on:#2a1a10;color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.4 ui-rounded,"Nunito",system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 110px}
+h1{font-size:26px;margin:4px 0 18px}
+h2{font-size:19px;margin:0 0 4px}
+p{margin:0 0 12px;color:var(--muted);font-size:15px}
+section{background:var(--card);border-radius:20px;padding:16px;margin-bottom:16px}
+input,select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 12px;min-height:46px}
+label{display:block;font-size:15px;color:var(--muted);margin:10px 0 4px}
+button{font:inherit;color:inherit;background:none;border:0;min-height:44px;min-width:40px;cursor:pointer;border-radius:12px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line)}
+.row input{flex:1;min-width:0}
+.badge{flex:none;min-width:50px;text-align:center;color:#fff;font-weight:700;border-radius:10px;padding:5px 8px}
+.icon{flex:none;color:var(--muted);font-size:20px;padding:0}
+.icon:disabled{opacity:.3}
+.stop{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line);border-radius:0}
+.stop small,.pick small{display:block;color:var(--muted);font-size:14px}
+.pick{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 0}
+.pick span:nth-child(2){flex:1}
+.pick b{color:var(--accent)}
+.pick:disabled{opacity:.55}
+.link{color:var(--accent);font-weight:600;padding:0}
+#bar{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+#bar div{max-width:488px;margin:0 auto}
+#save{width:100%;background:var(--accent);color:var(--on);font-weight:700;min-height:50px;border-radius:16px}
+#save:disabled{opacity:.5}
+#msg{text-align:center;margin:0 0 8px;color:var(--accent);font-weight:600}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Sofia Board</h1>
+<section>
+  <h2>Your lines</h2>
+  <p id="count"></p>
+  <div id="lines"></div>
+</section>
+<section id="addCard">
+  <h2>Add a line</h2>
+  <p>Search for your stop by name or by the number on its sign.</p>
+  <input id="q" type="search" placeholder="e.g. НДК, Orlov most or 1135" aria-label="Search stops" autocomplete="off">
+  <div id="results"></div>
+</section>
+<section>
+  <h2>WiFi</h2>
+  <p id="wifiNow"></p>
+  <button class="link" id="change">Change network</button>
+  <div id="wifi" hidden>
+    <label for="ssid">Network (2.4 GHz only)</label>
+    <select id="ssid"></select>
+    <input id="other" placeholder="Network name" aria-label="Network name" maxlength="32" hidden>
+    <label for="pass">Password</label>
+    <input id="pass" type="password" maxlength="63" autocomplete="off">
+    <button class="link" id="show">Show password</button>
+  </div>
+</section>
+</main>
+<div id="bar"><div><p id="msg" role="status"></p><button id="save" disabled>Save and restart board</button></div></div>
+<script>
+const $ = id => document.getElementById(id);
+const KIND = ["Bus", "Tram", "Trolley"];
+let lines = [], saved = {ssid: ""}, max = 8, stops = [], nets = [], openStop = null, wifiOpen = false;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function badge(number, color) {
+  const b = el("span", "badge", number);
+  b.style.background = "#" + color.toString(16).padStart(6, "0");
+  return b;
+}
+const changed = () => { $("save").disabled = false; $("msg").textContent = ""; };
+
+function drawLines() {
+  $("count").textContent = lines.length ? `${lines.length} of ${max}. Four fit on the screen without scrolling.` : "None yet. Add your first one below.";
+  $("lines").replaceChildren(...lines.map((l, i) => {
+    const row = el("div", "row"), to = el("input");
+    to.value = l.to; to.maxLength = 23;
+    to.setAttribute("aria-label", "Destination shown for line " + l.number);
+    to.oninput = () => { l.to = to.value; changed(); };
+    const up = el("button", "icon", "↑"), del = el("button", "icon", "✕");
+    up.disabled = i === 0;
+    up.setAttribute("aria-label", "Move line " + l.number + " up");
+    del.setAttribute("aria-label", "Remove line " + l.number);
+    up.onclick = () => { lines.splice(i - 1, 0, ...lines.splice(i, 1)); changed(); drawLines(); };
+    del.onclick = () => { lines.splice(i, 1); changed(); drawLines(); drawResults(); };
+    row.append(badge(l.number, l.color), to, up, del);
+    return row;
+  }));
+}
+
+const norm = s => s.toLowerCase().replace(/[^a-zа-я0-9]+/g, " ").trim();
+
+function loadStops(d) {
+  // The same pole has one id per operator (bus, tram, trolley): merge by sign number.
+  const byCode = new Map();
+  for (const [id, code, bg, en, serves] of d.stops) {
+    const key = code + bg;
+    if (!byCode.has(key)) byCode.set(key, {code, bg, en, find: norm(code + " " + bg + " " + en), lines: []});
+    for (const [r, sign] of serves) {
+      const [route, number, kind, color] = d.routes[r];
+      byCode.get(key).lines.push({route, stop: id, number, kind, color: parseInt(color, 16) || 0, to: d.signs[sign].slice(0, 23)});
+    }
+  }
+  stops = [...byCode.values()];
+  for (const s of stops) s.lines.sort((a, b) => a.number.localeCompare(b.number, "en", {numeric: true}));
+}
+
+function drawResults() {
+  const words = norm($("q").value).split(" ").filter(Boolean), out = [];
+  if (words.join("").length >= 2) {
+    const hits = stops.filter(s => words.every(w => s.find.includes(w)));
+    for (const s of hits.slice(0, 25)) {
+      const b = el("button", "stop", `${s.en} (${s.code})`);
+      b.append(el("small", "", `${s.bg} · ${s.lines.map(l => l.number).join(", ")}`));
+      b.setAttribute("aria-expanded", openStop === s);
+      b.onclick = () => { openStop = openStop === s ? null : s; drawResults(); };
+      out.push(b);
+      if (openStop === s) for (const l of s.lines) {
+        const has = lines.some(x => x.route === l.route && x.stop === l.stop);
+        const p = el("button", "pick"), t = el("span", "", "to " + l.to);
+        t.append(el("small", "", KIND[l.kind]));
+        p.append(badge(l.number, l.color), t, el("b", "", has ? "Added" : lines.length >= max ? "Full" : "Add"));
+        p.disabled = has || lines.length >= max;
+        p.onclick = () => { lines.push({...l}); changed(); drawLines(); drawResults(); };
+        out.push(p);
+      }
+    }
+    if (!hits.length) out.push(el("p", "", stops.length ? "No stop found. Try fewer letters." : "Loading stops…"));
+    if (hits.length > 25) out.push(el("p", "", `${hits.length - 25} more. Keep typing to narrow it down.`));
+  }
+  $("results").replaceChildren(...out);
+}
+$("q").oninput = () => { openStop = null; drawResults(); };
+
+function drawNets(note) {
+  const names = [...new Set([saved.ssid, ...nets.map(n => n.ssid)])].filter(Boolean);
+  const now = $("ssid").value;
+  $("ssid").replaceChildren(...names.map(n => new Option(n, n)), new Option(note || "Other network…", ""));
+  $("ssid").value = names.includes(now) ? now : names[0] || "";
+  pickNet();
+}
+function pickNet() {
+  $("other").hidden = $("ssid").value !== "";
+  $("pass").placeholder = $("ssid").value && $("ssid").value === saved.ssid ? "Leave empty to keep the current one" : "";
+}
+$("ssid").onchange = () => { pickNet(); changed(); };
+$("other").oninput = $("pass").oninput = changed;
+$("show").onclick = () => {
+  const hide = $("pass").type === "text";
+  $("pass").type = hide ? "password" : "text";
+  $("show").textContent = hide ? "Show password" : "Hide password";
+};
+async function openWifi() {
+  wifiOpen = true;
+  $("wifi").hidden = false; $("change").hidden = true;
+  drawNets("Searching…");
+  try { nets = await (await fetch("/api/networks")).json(); } catch { nets = []; }
+  drawNets();
+}
+$("change").onclick = openWifi;
+
+$("save").onclick = async () => {
+  const body = {ssid: saved.ssid, routes: lines.map(l => ({...l, to: l.to.trim()}))};
+  if (wifiOpen) {
+    body.ssid = $("ssid").value || $("other").value.trim();
+    const open = nets.some(n => n.ssid === body.ssid && n.open);
+    if ($("pass").value || open) body.password = $("pass").value;
+  }
+  $("save").disabled = true;
+  $("msg").textContent = "Saving…";
+  try {
+    const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error(await r.text());
+    $("msg").textContent = "Saved! Your board is restarting. You can close this page.";
+  } catch (e) {
+    $("msg").textContent = e instanceof TypeError ? "Lost the board. Is its Setup screen still open?" : e.message;
+    $("save").disabled = false;
+  }
+};
+
+(async () => {
+  try {
+    const s = await (await fetch("/api/settings")).json();
+    saved = s; lines = s.routes; max = s.maxRoutes;
+    $("wifiNow").textContent = s.ssid ? "Now using " + s.ssid + "." : "Choose the network your board should use.";
+    drawLines();
+    loadStops(await (await fetch("/stops.json")).json());
+    drawResults();
+    if (!s.ssid) openWifi();
+  } catch { $("msg").textContent = "Lost the board. Is its Setup screen still open?"; }
+})();
+</script>
+</body>
+</html>
