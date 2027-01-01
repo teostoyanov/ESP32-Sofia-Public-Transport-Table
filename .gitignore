@@ -6,3 +6,6 @@ build/
 *.o
 *.elf
 *.hex
+
+# Python
+__pycache__/

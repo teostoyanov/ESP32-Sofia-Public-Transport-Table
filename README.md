@@ -24,6 +24,8 @@ code is not tied to it: see "Other cities" below.
 - Warm light theme by day and a dark one with a dimmer backlight after sunset.
 - Pixel-art Sofia throughout: Vitosha, Alexander Nevsky Cathedral and the Largo,
   with stars and lit windows at night (drawn by `tools/assets/skyline.py`).
+- Animated vehicles modelled on the city's own: Yutong bus, Škoda Solaris
+  trolleybus and PESA Swing tram (`tools/assets/vehicles.py`).
 - NTP-synced clock, an offline indicator, and a stale-data grace window if the
   transit feed becomes unreachable.
 

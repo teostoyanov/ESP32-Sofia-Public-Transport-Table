@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from skyline import big_cathedral, shadow, skyline, street  # noqa: E402
+from vehicles import FRAMES, KINDS, frames  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "PublicTransportBoard"
@@ -121,6 +122,31 @@ def image(name, im, alpha_only=False, opaque=False):
             f"sizeof({name}_map), {name}_map}};\n")
 
 
+def indexed(name, im):
+    """16-colour image: a sixth of the size of a full-colour one."""
+    colors = sorted(set(im.get_flattened_data()), key=lambda c: c[3])
+    assert len(colors) <= 16, f"{name}: {len(colors)} colours"
+    data = bytearray()
+    for r, g, b, a in colors + [(0, 0, 0, 0)] * (16 - len(colors)):
+        data += bytes((b, g, r, a))
+    px = [colors.index(p) for p in im.get_flattened_data()]
+    data += bytes(px[i] << 4 | px[i + 1] for i in range(0, len(px), 2))  # width is even
+    return (f"static const LV_ATTRIBUTE_MEM_ALIGN uint8_t {name}_map[] = {{\n{carray(data)}\n}};\n",
+            f"{{{{LV_IMG_CF_INDEXED_4BIT, 0, 0, {im.width}, {im.height}}}, sizeof({name}_map), {name}_map}}")
+
+
+def vehicles():
+    maps, kinds = "", []
+    for k, draw in enumerate(KINDS):
+        kinds.append([])
+        for night in (0, 1):
+            made = [indexed(f"vehicle_{k}_{night}_{f}", im) for f, im in enumerate(frames(draw, night))]
+            maps += "".join(data for data, _ in made)
+            kinds[-1].append("{" + ",\n    ".join(desc for _, desc in made) + "}")
+    table = ",\n  ".join("{" + ",\n   ".join(k) + "}" for k in kinds)
+    return f"{maps}const lv_img_dsc_t ui_vehicles[{len(KINDS)}][2][{FRAMES}] = {{\n  {table}\n}};\n"
+
+
 def font(name, size, weight, chars):
     tt = instantiateVariableFont(TTFont(HERE / "Nunito.ttf"), {"wght": weight})
     buf = io.BytesIO()
@@ -177,9 +203,7 @@ def main():
     for key, (body, size) in GLYPHS.items():
         names.append(f"ui_icon_{key}")
         src.append(image(names[-1], svg(body, 24, size), alpha_only=True))
-    for key in ("bus", "tram"):
-        names.append(f"ui_sprite_{key}")
-        src.append(image(names[-1], Image.open(HERE / f"{key}.png").convert("RGBA")))
+    src.append(vehicles())
     for key in ("day", "night"):
         names.append(f"ui_sofia_{key}")
         src.append(image(names[-1], skyline(key == "night").convert("RGBA"), opaque=True))
@@ -191,6 +215,8 @@ def main():
     (OUT / "UiAssets.c").write_text("\n".join(src))
     decl = [f"extern const lv_font_t {f[0]};" for f in FONTS]
     decl += [f"extern const lv_img_dsc_t {n};" for n in names]
+    decl += ["// [VehicleKind][night][frame]: rest, rolling, rest swayed up, doors open, same swayed up",
+             f"extern const lv_img_dsc_t ui_vehicles[{len(KINDS)}][2][{FRAMES}];"]
     (OUT / "UiAssets.h").write_text(
         note + "#pragma once\n#include <lvgl.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
         + "\n".join(decl) + "\n#ifdef __cplusplus\n}\n#endif\n")

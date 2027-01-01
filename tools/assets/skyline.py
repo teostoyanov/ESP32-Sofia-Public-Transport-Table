@@ -166,12 +166,19 @@ def street(night):
         box(cx, 5, 2, 2, "copper")
     box(80, 9, 2, 4, "lit" if night else "shade")
     # tram
-    box(112, 6, 20, 1, "#B5482C")
-    box(111, 7, 22, 5, "#D9623A")
+    box(112, 6, 20, 1, "#B9AD9C" if night else "#FFF6E6")  # a classic cream and orange Tatra
+    box(111, 7, 22, 3, "#B9AD9C" if night else "#FFF6E6")
+    box(111, 10, 22, 2, "#CF682F" if night else "#EE7A35")
     for wx in range(113, 131, 4):
-        box(wx, 8, 3, 2, "lit" if night else "#FFF3DC")
+        box(wx, 8, 3, 2, "lit" if night else "#45465A")
     box(121, 4, 1, 2, "mast")
     box(114, 12, 3, 1, "#43302A")
     box(127, 12, 3, 1, "#43302A")
+    # bus
+    box(28, 7, 17, 5, "#CF682F" if night else "#EE7A35")
+    for wx in range(29, 44, 4):
+        box(wx, 8, 3, 2, "lit" if night else "#45465A")
+    for wx in (30, 40):
+        box(wx, 11, 2, 2, "#43302A")
     box(0, 13, W, 2, "ground")
     return im.resize((W * 2, 30), Image.NEAREST)
